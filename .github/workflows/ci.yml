@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend lint and types
+        working-directory: frontend
+        run: npm ci && npm run lint
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build frontend (embedded by the app)
+        working-directory: frontend
+        run: npm run build
+      - name: golangci-lint
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          golangci-lint run --build-tags webkit2_41 ./...
+      - name: Vulnerability check
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck -tags webkit2_41 ./...
+          cd frontend && npm audit --omit=dev
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Frontend tests and build
+        working-directory: frontend
+        run: npm ci && npm test && npm run build
+      - name: Go tests (race detector)
+        if: runner.os == 'Linux'
+        run: go test -race -tags webkit2_41 ./...
+      - name: Go tests
+        if: runner.os == 'Windows'
+        run: go test ./...
+      - name: Build the desktop app
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          if [ "$RUNNER_OS" = "Linux" ]; then wails build -s -tags webkit2_41; else wails build -s; fi
+          go build -o build/bin/ ./cmd/lanbeam-cli

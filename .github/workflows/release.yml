@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test
+        shell: bash
+        run: |
+          (cd frontend && npm ci && npm test && npm run build)
+          go test ./...
+      - name: Build
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          wails build -clean -trimpath -ldflags "-s -w -X main.version=$v"
+          go build -trimpath -ldflags "-s -w -X main.version=$v" -o build/bin/lanbeam-cli.exe ./cmd/lanbeam-cli
+          New-Item -ItemType Directory -Force dist/lanbeam | Out-Null
+          Copy-Item build/bin/lanbeam.exe, build/bin/lanbeam-cli.exe, LICENSE, THIRD_PARTY_NOTICES.md dist/lanbeam
+          Compress-Archive -Path dist/lanbeam/* -DestinationPath "lanbeam-${{ github.ref_name }}-win-x64.zip"
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" "lanbeam-${{ github.ref_name }}-win-x64.zip" --draft --generate-notes
